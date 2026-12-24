@@ -11,6 +11,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 - `flush(timeoutMs)` waits until each captured error is sent
 
 ### Fixed
+- A program without `--allow-sys` did not start
 - The agent does not stop to reconnect after 10 attempts. An error during an outage arrives after the outage
 - The agent sends an error that ends the process before the process ends
 - `shutdown()` removes only the listeners of the agent, not those of your application

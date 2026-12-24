@@ -37,7 +37,11 @@ export class AgentConfig {
     this.maxCollectionSize = options.maxCollectionSize ?? parseInt(Deno.env.get('AIVORY_MAX_COLLECTION_SIZE') || '100', 10);
     this.debug = options.debug ?? (Deno.env.get('AIVORY_DEBUG') === 'true');
 
-    this.hostname = hostname();
+    try {
+      this.hostname = hostname();
+    } catch {
+      this.hostname = "unknown"; // a program without --allow-sys
+    }
     this.agentId = `agent-${Date.now().toString(16)}-${randomUUID().slice(0, 8)}`;
 
     if (this.debug) {
