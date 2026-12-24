@@ -23,8 +23,8 @@ export class BackendConnection {
   private reconnectAttempts = 0;
   private stopped = false;
   private messageQueue: string[] = [];
-  private reconnectTimer: number | null = null;
-  private heartbeatTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private authFailed = false;
 
   constructor(config: AgentConfig) {
