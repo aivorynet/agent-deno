@@ -22,6 +22,28 @@ export interface StackFrame {
   isNative: boolean;
 }
 
+/** Makes an Error from anything that code can throw. */
+export function toError(value: unknown): Error {
+  if (value instanceof Error) return value;
+  let text: string;
+  try {
+    text = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+  } catch {
+    text = String(value);
+  }
+  return new Error(text);
+}
+
+function causesOf(error: Error): Record<string, unknown> {
+  const causes: string[] = [];
+  let current = (error as { cause?: unknown }).cause;
+  while (current !== undefined && current !== null && causes.length < 5) {
+    causes.push(current instanceof Error ? `${current.name}: ${current.message}` : String(current));
+    current = (current as { cause?: unknown }).cause;
+  }
+  return causes.length > 0 ? { causes } : {};
+}
+
 /**
  * Handles exception capture and reporting for Deno runtime.
  */
@@ -29,6 +51,20 @@ export class ExceptionHandler {
   private config: AgentConfig;
   private connection: BackendConnection;
   private installed = false;
+
+  private onError = (event: ErrorEvent): void => this.crash(event, event.error, 'error');
+  private onRejection = (event: PromiseRejectionEvent): void => this.crash(event, event.reason, 'unhandledrejection');
+
+  /** Deno ends the program after this event. Send the error first, then end it in the same way. */
+  private crash(event: Event, thrown: unknown, origin: string): void {
+    if (event.defaultPrevented) {
+      return; // the program handles this error itself
+    }
+    event.preventDefault();
+    console.error('error: Uncaught', thrown);
+    this.handleException(toError(thrown), { origin });
+    this.connection.flush().finally(() => Deno.exit(1));
+  }
 
   constructor(config: AgentConfig, connection: BackendConnection) {
     this.config = config;
@@ -43,19 +79,8 @@ export class ExceptionHandler {
       return;
     }
 
-    // Capture unhandled errors
-    globalThis.addEventListener('error', (event) => {
-      event.preventDefault();
-      const error = event.error instanceof Error ? event.error : new Error(String(event.error));
-      this.handleException(error, { origin: 'error' });
-    });
-
-    // Capture unhandled promise rejections
-    globalThis.addEventListener('unhandledrejection', (event) => {
-      event.preventDefault();
-      const error = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
-      this.handleException(error, { origin: 'unhandledrejection' });
-    });
+    globalThis.addEventListener('error', this.onError);
+    globalThis.addEventListener('unhandledrejection', this.onRejection);
 
     this.installed = true;
 
@@ -72,8 +97,8 @@ export class ExceptionHandler {
       return;
     }
 
-    // Note: Deno doesn't support removeEventListener for global events easily
-    // The handlers will be garbage collected when the module is unloaded
+    globalThis.removeEventListener('error', this.onError);
+    globalThis.removeEventListener('unhandledrejection', this.onRejection);
 
     this.installed = false;
   }
@@ -81,7 +106,8 @@ export class ExceptionHandler {
   /**
    * Manually capture an exception with optional local variables.
    */
-  capture(error: Error, context?: Record<string, unknown>, localVars?: Record<string, unknown>): void {
+  capture(thrown: unknown, context?: Record<string, unknown>, localVars?: Record<string, unknown>): void {
+    const error = toError(thrown);
     if (!this.config.shouldSample()) {
       return;
     }
@@ -119,6 +145,7 @@ export class ExceptionHandler {
       context: {
         ...this.config.getCustomContext(),
         ...context,
+        ...causesOf(error),
         user: this.config.getUser()
       },
       capturedAt: new Date().toISOString()
